@@ -19,6 +19,7 @@ from modules.access_control.service import AccessService
 from modules.workflow.models import Department
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+UNKNOWN_USER_HASH = pwd_context.hash("no such user")
 
 router = APIRouter(prefix="/access", tags=["Access Control"])
 
@@ -257,7 +258,7 @@ def _is_protected_admin_role(role: UserRole) -> bool:
 # ========================================
 
 @router.post("/token")
-async def login(
+def login(
     username: str = Form(...),
     password: str = Form(...),
     db: Session = Depends(get_db)
@@ -265,9 +266,12 @@ async def login(
     """Login endpoint - returns JWT token"""
     user = db.query(User).filter(User.email == username).first()
     
-    if not user:
+    # Check the password first: account state is told only to its owner. An unknown email
+    # costs the same time as a wrong password.
+    password_ok = pwd_context.verify(password, user.hashed_password if user else UNKNOWN_USER_HASH)
+    if not user or not password_ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    
+
     if not user.is_active:
         raise HTTPException(status_code=403, detail="User account is deactivated")
 
@@ -275,10 +279,7 @@ async def login(
         workspace = db.query(Workspace).filter(Workspace.id == user.workspace_id).first()
         if not workspace or not workspace.is_active:
             raise HTTPException(status_code=403, detail="Workspace is suspended")
-    
-    if not pwd_context.verify(password, user.hashed_password):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    
+
     access_token = create_access_token(user_id=str(user.id), role=user.role.value)
     
     return {
@@ -338,7 +339,7 @@ def create_user(
         _resolve_workspace_role(db, data.custom_role_id, workspace_id)
 
     
-    return AccessService.create_user(
+    user = AccessService.create_user(
         db,
         data.full_name,
         data.email,
@@ -349,6 +350,7 @@ def create_user(
         _normalize_language(data.language),
         data.custom_role_id,
     )
+    return _serialize_user(user)
 
 
 @router.get("/workspace-roles")
@@ -699,6 +701,9 @@ def update_user(
     if data.department_id is not None:
         PermissionService.require_permission(current_user, "assign_departments")
 
+    if data.custom_role_id is not None:
+        _resolve_workspace_role(db, data.custom_role_id, target_user.workspace_id)
+
     if data.language is not None:
         data = data.model_copy(update={"language": _normalize_language(data.language)})
     
@@ -717,6 +722,13 @@ def deactivate_user(
         raise HTTPException(status_code=400, detail="Cannot deactivate your own account")
     
     workspace_id = None if current_user.role == UserRole.SUPERADMIN else current_user.workspace_id
+    query = db.query(User).filter(User.id == user_id)
+    if workspace_id:
+        query = query.filter(User.workspace_id == workspace_id)
+    target_user = query.first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User account not found")
+    PermissionService.require_can_manage_account(current_user, target_user)
     return AccessService.delete_user(db, user_id, workspace_id)
 
 
@@ -787,6 +799,8 @@ def update_user_role(
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    PermissionService.require_can_manage_account(current_user, target_user)
+
     # Validate role
     try:
         parsed_role = UserRole[data.new_role.upper()]
@@ -807,6 +821,7 @@ def update_user_role(
         if data.department_id is None and target_user.department_id is None:
             raise HTTPException(status_code=400, detail="Department is required for manager and user roles")
         if data.department_id is not None:
+            AccessService.require_department(db, data.department_id, target_user.workspace_id)
             update_values["department_id"] = data.department_id
     else:
         update_values["department_id"] = None

@@ -139,6 +139,8 @@ class WorkflowService:
 
         # Managers can only assign to ordinary users in their department
         if current_user.role == UserRole.MANAGER:
+            if not current_user.department_id or req.department_id != current_user.department_id:
+                raise HTTPException(403, detail="Managers can only assign requests in their department")
             if user.role != UserRole.USER:
                 raise HTTPException(403, detail="Managers can only assign requests to ordinary users")
             if current_user.department_id is None or user.department_id != current_user.department_id:
@@ -309,8 +311,11 @@ class WorkflowService:
         if not req:
             raise HTTPException(404, detail="Request not found")
         
-        # Role-based access check
+        # Role-based access check. The list also shows managers their own requests elsewhere.
+        is_own = current_user.id in (req.assigned_to_id, req.created_by_id)
         if current_user.role == UserRole.MANAGER:
+            if is_own:
+                return req
             if not current_user.department_id or req.department_id != current_user.department_id:
                 raise HTTPException(403, detail="Access denied")
         elif current_user.role in (UserRole.USER, UserRole.VIEWER):
@@ -338,7 +343,8 @@ class WorkflowService:
         if normalized_status not in RequestStatus._value2member_map_:
             raise HTTPException(400, detail="Invalid status")
         request_obj.status = RequestStatus(normalized_status)
-        meta = request_obj.meta_data or {}
+        # A copy: SQLAlchemy does not notice changes made inside the stored dict.
+        meta = dict(request_obj.meta_data or {})
         if request_obj.status == RequestStatus.DONE:
             meta["done_at"] = datetime.now(timezone.utc).isoformat()
         else:

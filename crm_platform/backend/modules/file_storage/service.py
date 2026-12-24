@@ -174,13 +174,18 @@ class FileStorageService:
         if entity_id:
             query = query.filter(FileAttachment.entity_id == entity_id)
 
-        # Non-admin users can only list files they uploaded when no entity context is provided.
-        if (
-            normalized_entity_type is None
-            and current_user is not None
-            and current_user.role not in (UserRole.SUPERADMIN, UserRole.SYSTEM_ADMIN, UserRole.ADMIN)
+        # Other roles see the files of an entity they can open, otherwise only their own uploads.
+        if current_user is not None and current_user.role not in (
+            UserRole.SUPERADMIN,
+            UserRole.SYSTEM_ADMIN,
+            UserRole.ADMIN,
         ):
-            query = query.filter(FileAttachment.uploaded_by_id == current_user.id)
+            if normalized_entity_type and entity_id:
+                FileStorageService._validate_entity_access(
+                    db, normalized_entity_type, entity_id, workspace_id, current_user
+                )
+            else:
+                query = query.filter(FileAttachment.uploaded_by_id == current_user.id)
 
         return query.order_by(FileAttachment.created_at.desc()).offset(skip).limit(limit).all()
 
