@@ -233,6 +233,17 @@ class PermissionService:
             )
 
     @staticmethod
+    def require_can_manage_account(current_user, target_user):
+        """Nobody but a superadmin may touch accounts of an equal or higher role."""
+        if current_user.role == UserRole.SUPERADMIN:
+            return
+        protected = {UserRole.SUPERADMIN, UserRole.SYSTEM_ADMIN}
+        if current_user.role != UserRole.SYSTEM_ADMIN:
+            protected.add(UserRole.ADMIN)
+        if target_user.role in protected:
+            raise HTTPException(status_code=403, detail="Cannot modify an account of an equal or higher role")
+
+    @staticmethod
     def require_role(user, min_role: UserRole):
         """Check if user has at least this role rank"""
         role_hierarchy = {

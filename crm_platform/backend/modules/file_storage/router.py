@@ -69,7 +69,7 @@ def upload_document(
     """ Upload a file and attach it to something """
     PermissionService.require_permission(current_user, "upload_files")
     workspace_id = resolve_workspace_id(current_user, workspace_id)
-    return FileStorageService.save_file(
+    file_record = FileStorageService.save_file(
         db,
         file,
         current_user.id,
@@ -78,6 +78,7 @@ def upload_document(
         entity_type,
         current_user=current_user,
     )
+    return _serialize_file(file_record)
 
 @router.get("/download/{file_id}")
 def download_document(

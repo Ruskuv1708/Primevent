@@ -32,7 +32,9 @@ not enough: Git replaces the file, and the container keeps seeing the old one.
 
 ```bash
 cd backend && pip install -r requirements-test.txt && python -m pytest
-cd crm_platform/backend && pip install -r requirements.txt pytest httpx && python -m pytest
+cd crm_platform/backend && pip install -r requirements.txt pytest httpx && python -m pytest tests
+# API access rules; needs an empty throwaway PostgreSQL, every table in it is dropped
+TEST_DATABASE_URL=postgresql://postgres:test@localhost:5432/postgres python -m pytest tests_db
 ```
 
 ## Backups

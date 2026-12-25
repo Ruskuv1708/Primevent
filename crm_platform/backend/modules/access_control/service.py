@@ -7,6 +7,7 @@ from uuid import UUID
 
 from modules.access_control.models import User
 from modules.access_control.enums import UserRole
+from modules.workflow.models import Department
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -19,6 +20,17 @@ def _normalize_language(language: str | None) -> str:
 
 class AccessService:
     """User account management service"""
+
+    @staticmethod
+    def require_department(db: Session, department_id: UUID, workspace_id: UUID | None):
+        """A user may belong only to a department of their own workspace."""
+        found = (
+            db.query(Department.id)
+            .filter(Department.id == department_id, Department.workspace_id == workspace_id)
+            .first()
+        )
+        if not found:
+            raise HTTPException(status_code=404, detail="Department not found")
 
     @staticmethod
     def create_user(
@@ -49,6 +61,8 @@ class AccessService:
                 raise HTTPException(status_code=400, detail="Workspace is required for non-superadmin users")
             if role in (UserRole.MANAGER, UserRole.USER) and not department_id:
                 raise HTTPException(status_code=400, detail="Department is required for manager and user roles")
+            if department_id:
+                AccessService.require_department(db, department_id, workspace_id)
 
         user = User(
             full_name=full_name,
@@ -101,6 +115,8 @@ class AccessService:
 
         if getattr(data, "model_fields_set", None) is not None:
             if "department_id" in data.model_fields_set:
+                if data.department_id is not None:
+                    AccessService.require_department(db, data.department_id, user.workspace_id)
                 user.department_id = data.department_id
         elif data.department_id is not None:
             user.department_id = data.department_id
