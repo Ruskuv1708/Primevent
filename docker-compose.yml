@@ -1,9 +1,16 @@
 name: primevent
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: party_show_user
       POSTGRES_PASSWORD: ${PARTY_SHOW_DB_PASSWORD:?Set PARTY_SHOW_DB_PASSWORD in .env}
@@ -19,6 +26,7 @@ services:
   crm_db:
     image: postgres:15-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${CRM_PLATFORM_DB_USER:-crm_platform_user}
       POSTGRES_PASSWORD: ${CRM_PLATFORM_DB_PASSWORD:?Set CRM_PLATFORM_DB_PASSWORD in .env}
@@ -35,6 +43,7 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
+    logging: *logging
     environment:
       PORT: 8000
       DATABASE_URL: postgresql://party_show_user:${PARTY_SHOW_DB_PASSWORD:?Set PARTY_SHOW_DB_PASSWORD in .env}@db:5432/party_show_db
@@ -43,11 +52,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   crm_backend:
     build:
       context: ./crm_platform/backend
     restart: unless-stopped
+    logging: *logging
     environment:
       PORT: 8000
       DATABASE_URL: postgresql://${CRM_PLATFORM_DB_USER:-crm_platform_user}:${CRM_PLATFORM_DB_PASSWORD:?Set CRM_PLATFORM_DB_PASSWORD in .env}@crm_db:5432/${CRM_PLATFORM_DB_NAME:-crm_platform_db}
@@ -69,6 +85,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *logging
 
   crm_frontend:
     build:
@@ -77,6 +94,7 @@ services:
       args:
         VITE_API_BASE_URL: ${CRM_PLATFORM_FRONTEND_API_BASE:-/api}
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${CRM_PLATFORM_FRONTEND_PORT:-5179}:80"
     depends_on:
@@ -85,6 +103,7 @@ services:
   proxy:
     image: nginx:alpine
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${PRIMEVENT_HTTP_BIND:-80}:80"
       - "${PRIMEVENT_HTTPS_BIND:-443}:443"
